@@ -152,9 +152,9 @@
   },
   "duration": {
     "nightly": {
-      "p50": 3834.6,
-      "p95": 4114.9,
-      "runs": 16
+      "p50": 3836.4,
+      "p95": 4153.9,
+      "runs": 17
     },
     "pr": {
       "p50": 928.0,
@@ -172,7 +172,7 @@
     "missed": [],
     "population": "Covers failures of the it and py test families seen by integration-tests.yml, unit-test.yml only; not whole-suite recall.",
     "ready": false,
-    "reason": "needs 14 days of shadow data; have 12",
+    "reason": "needs 14 days of shadow data; have 13",
     "recall": 1.0,
     "since": "2026-11-19",
     "status": "insufficient"
@@ -196,7 +196,7 @@
     "quarantined": [],
     "rate": 0.0003
   },
-  "generated": "2026-12-01",
+  "generated": "2026-12-02",
   "schema": "qa-metrics/v1",
   "trend": [
     {
@@ -336,6 +336,16 @@
       "flaky": 2,
       "not_run": 707,
       "pass": 4447,
+      "runs": 1,
+      "trigger": "nightly"
+    },
+    {
+      "date": "2026-12-02",
+      "error": 576,
+      "fail": 6,
+      "flaky": 1,
+      "not_run": 569,
+      "pass": 4454,
       "runs": 1,
       "trigger": "nightly"
     }
