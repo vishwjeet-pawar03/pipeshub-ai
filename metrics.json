@@ -152,9 +152,9 @@
   },
   "duration": {
     "nightly": {
-      "p50": 3836.4,
+      "p50": 3863.2,
       "p95": 4153.9,
-      "runs": 18
+      "runs": 19
     },
     "pr": {
       "p50": 928.0,
@@ -163,8 +163,8 @@
     }
   },
   "enforcement": {
-    "caught": 2,
-    "failures": 2,
+    "caught": 0,
+    "failures": 0,
     "families": [
       "it",
       "py"
@@ -172,8 +172,8 @@
     "missed": [],
     "population": "Covers failures of the it and py test families seen by integration-tests.yml, unit-test.yml only; not whole-suite recall.",
     "ready": false,
-    "reason": "needs 20 failures in the last 14 days; have 2",
-    "recall": 1.0,
+    "reason": "needs 20 failures in the last 14 days; have 0",
+    "recall": null,
     "since": "2026-11-19",
     "status": "insufficient"
   },
@@ -196,7 +196,7 @@
     "quarantined": [],
     "rate": 0.0003
   },
-  "generated": "2026-12-03",
+  "generated": "2026-12-04",
   "schema": "qa-metrics/v1",
   "trend": [
     {
@@ -356,6 +356,16 @@
       "flaky": 4,
       "not_run": 784,
       "pass": 4620,
+      "runs": 1,
+      "trigger": "nightly"
+    },
+    {
+      "date": "2026-12-04",
+      "error": 10,
+      "fail": 7,
+      "flaky": 1,
+      "not_run": 784,
+      "pass": 4623,
       "runs": 1,
       "trigger": "nightly"
     }
