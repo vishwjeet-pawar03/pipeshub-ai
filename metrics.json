@@ -152,9 +152,9 @@
   },
   "duration": {
     "nightly": {
-      "p50": 3836.4,
+      "p50": 3834.6,
       "p95": 4114.9,
-      "runs": 21
+      "runs": 22
     },
     "pr": {
       "p50": 928.0,
@@ -381,12 +381,12 @@
     },
     {
       "date": "2026-12-06",
-      "error": 10,
+      "error": 13,
       "fail": 7,
       "flaky": 1,
       "not_run": 784,
-      "pass": 4623,
-      "runs": 1,
+      "pass": 4624,
+      "runs": 2,
       "trigger": "nightly"
     }
   ],
