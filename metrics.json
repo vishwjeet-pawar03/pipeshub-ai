@@ -152,9 +152,9 @@
   },
   "duration": {
     "nightly": {
-      "p50": 3834.6,
+      "p50": 3836.4,
       "p95": 4114.9,
-      "runs": 24
+      "runs": 25
     },
     "pr": {
       "p50": 928.0,
@@ -196,7 +196,7 @@
     "quarantined": [],
     "rate": 0.0003
   },
-  "generated": "2026-12-08",
+  "generated": "2026-12-09",
   "schema": "qa-metrics/v1",
   "trend": [
     {
@@ -404,6 +404,16 @@
       "error": 11,
       "fail": 7,
       "flaky": 0,
+      "not_run": 784,
+      "pass": 4623,
+      "runs": 1,
+      "trigger": "nightly"
+    },
+    {
+      "date": "2026-12-09",
+      "error": 10,
+      "fail": 7,
+      "flaky": 1,
       "not_run": 784,
       "pass": 4623,
       "runs": 1,
