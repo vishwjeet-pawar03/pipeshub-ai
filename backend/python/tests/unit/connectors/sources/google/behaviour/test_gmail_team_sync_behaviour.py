@@ -252,7 +252,8 @@ async def test_each_mailbox_is_read_as_its_owner_and_only_its_owner_gets_access(
 
 async def test_the_new_holder_of_a_reused_address_gets_its_own_mailbox_and_never_the_earlier_accounts(ws: Harness) -> None:
     """Alice's address passed to a new account. The new account's mail goes to groups keyed by its Directory id,
-    granted to that id; the earlier account's mailbox, which nobody can read any more, is removed once."""
+    granted to that id; the earlier account's mailbox, which nobody can read any more, is removed once the new
+    account's mailbox was read in full."""
     ws.gmail.deliver(ALICE, "old-mail", sender=OUTSIDER)
     await ws.sync()
     new_id = ws.directory.users[ALICE].user_id
@@ -269,6 +270,9 @@ async def test_the_new_holder_of_a_reused_address_gets_its_own_mailbox_and_never
     ]
     assert ws.records.records["new-mail"].external_record_group_id == f"{ALICE}#{new_id}:INBOX"
     assert ws.records.record_groups[f"{ALICE}#{new_id}:INBOX"].parent_external_group_id == owned
+    assert ws.records.deleted_groups == []                                # read in full only now
+    assert ws.records.record_group_permissions[f"mailbox:{ALICE}"] == []
+    await ws.sync()
     assert ws.records.deleted_groups == [f"mailbox:{ALICE}"]
     assert owned in ws.records.record_groups
     await ws.sync()
@@ -295,6 +299,7 @@ async def test_a_mailbox_of_a_middle_account_goes_even_when_the_saved_state_is_l
     ws.gmail.add_mailbox(ALICE)
     ws.gmail.deliver(ALICE, "third-mail", sender=OUTSIDER)
     await ws.sync()
+    await ws.sync()
 
     mailboxes = {g for g in ws.records.record_groups if g.startswith("mailbox:")}
     assert f"mailbox:{ALICE}#second-account" not in mailboxes
@@ -316,11 +321,33 @@ async def test_a_mailbox_that_could_not_be_removed_is_tried_again_next_run(ws: H
 
     ws.records.on_record_group_deleted = refuse_once
     await ws.sync()
+    assert attempts == []                                                 # the new key is not read in full yet
+    await ws.sync()
     assert f"mailbox:{ALICE}" in ws.records.record_groups
     await ws.sync()
 
     assert attempts == [f"mailbox:{ALICE}", f"mailbox:{ALICE}"]
     assert f"mailbox:{ALICE}" not in ws.records.record_groups
+
+
+async def test_the_holders_own_mail_in_the_address_group_moves_before_that_group_goes(ws: Harness) -> None:
+    """The address changed hands before the connector saw it, so the present holder's mail sits in the address's own
+    group. That group grants nobody at once and goes only after the holder's mailbox was read in full under its own
+    key, so the holder's messages are moved to the new groups, not removed and read again."""
+    ws.gmail.deliver(ALICE, "holder-mail", sender=OUTSIDER)
+    await ws.sync()
+    assert ws.records.records["holder-mail"].external_record_group_id == f"{ALICE}:INBOX"
+    new_id = ws.directory.users[ALICE].user_id
+    ws.records.reuse_address(CONNECTOR_ID, ALICE, new_id)                 # same Gmail mailbox: it is the holder's
+    ws.records.record_group_permissions[f"mailbox:{ALICE}"] = []
+
+    await ws.sync()
+    assert f"mailbox:{ALICE}" not in ws.records.deleted_groups
+    assert ws.records.records["holder-mail"].external_record_group_id == f"{ALICE}#{new_id}:INBOX"
+    await ws.sync()
+
+    assert ws.records.deleted_groups == [f"mailbox:{ALICE}"]
+    assert ws.records.records["holder-mail"].external_record_group_id == f"{ALICE}#{new_id}:INBOX"
 
 
 @pytest.mark.parametrize("delegated_admin", [False, True])

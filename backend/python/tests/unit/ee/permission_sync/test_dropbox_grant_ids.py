@@ -117,3 +117,25 @@ async def test_a_role_change_whose_account_check_cannot_be_read_queues_its_group
         await mixin._process_group_event(event)
 
     assert (queued.value.group_id, queued.value.group_deleted) == ("g1", False)
+
+
+@pytest.mark.asyncio
+async def test_a_team_member_a_share_names_by_account_id_alone_is_that_member_not_a_new_account() -> None:
+    """A share can name a team member without its team_member_id. Its account_id is the member's own, noted when the
+    team is listed, so the address does not read as passing to a new account (which would take the member's grants
+    away), and the grant naming that account_id reaches the member. Another account at the address still does not."""
+    processor = _processor()
+    accounts = await handed_over(CONNECTOR, "ana@x.com", "dbmid:old", "dbmid:ana")
+    accounts.processor = processor
+    await accounts.note_other_ids([("ana@x.com", "dbmid:ana", "dbid:ana")])
+    mixin = _Mixin(accounts, processor)
+    mixin._team_account_ids = {"dbid:ana"}
+
+    await mixin._check_outside_members([_membership("ana@x.com", "dbid:ana", None)], "f1")
+
+    processor.remove_user_access_to_connector.assert_not_awaited()
+    [grant] = folder_grants([_membership("ana@x.com", "dbid:ana", None)], [], [])
+    await accounts.ensure_loaded()
+    assert accounts.holds(grant.email, grant.external_id)
+    assert accounts.holder_ids("ana@x.com") == {"dbmid:ana"}
+    assert not accounts.holds("ana@x.com", "dbid:someone-else")

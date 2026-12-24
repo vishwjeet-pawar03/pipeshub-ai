@@ -358,6 +358,7 @@ class DropboxConnector(DropboxPermissionsMixin, BaseConnector):
         self._web_links: WebLinks | None = None
         # Emails of the team's members, and of the people outside the team that this run granted something to.
         self._team_emails: set[str] = set()
+        self._team_account_ids: set[str] = set()
         # This sync's member listing: a creator it lists is never linked to the admin's account.
         self._user_listing: SourceUserListing | None = None
         # The team_member_id of the admin the team token acts as, read at the start of each sync.
@@ -1692,6 +1693,12 @@ class DropboxConnector(DropboxPermissionsMixin, BaseConnector):
             self._health.skipped("team member list", error_kind(members.error))
         app_users = self.get_app_users(members.raw)
         self._team_emails = {u.email.lower() for u in app_users if u.email}
+        # A member a share names by account_id alone (no team_member_id) is still that member, not an account outside
+        # the team (MemberProfile.account_id, "A user's account identifier.", team.stone).
+        accounts = [(m.profile.email, m.profile.team_member_id, account_id) for m in members.raw
+                    if isinstance(account_id := getattr(m.profile, "account_id", None), str) and account_id]
+        self._team_account_ids = {account_id for _, _, account_id in accounts}
+        await self.source_accounts.note_other_ids(accounts)
         # Only an active member is linked. An invited one "has not joined the team yet" and a suspended one "is no
         # longer a member of the team" (TeamMemberStatus, https://github.com/dropbox/dropbox-api-spec team.stone);
         # linked, one sharing an active member's address reads as that address changing hands. Withdrawn below,

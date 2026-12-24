@@ -1860,12 +1860,43 @@ class GoogleGmailTeamConnector(GmailWorkspacePermissionsMixin, BaseConnector):
             for group_id in sorted(by_address.get(address, set())):
                 if group_id.lower() == holder_group.lower():
                     continue
+                if (group_id.lower() == f"mailbox:{address}"
+                        and not await self._mailbox_read_in_full(holder_group.removeprefix("mailbox:"))):
+                    # The address's own group held the present holder's mail too when the address changed hands before
+                    # mailboxes were keyed by account. It grants nobody now, and goes once the holder's mailbox was read
+                    # in full under its own key: that read moves the holder's messages (their records kept) first.
+                    await self._grant_mailbox_to_nobody(group_id)
+                    continue
                 if await self.data_entities_processor.on_record_group_deleted(group_id, self.connector_id):
                     self.logger.debug("Removed the mailbox of an earlier account of a re-used address")
                 else:
                     self.logger.warning(
                         "Could not remove the mailbox of an earlier account of a re-used address; retrying next run"
                     )
+
+    async def _mailbox_read_in_full(self, owner: str) -> bool:
+        """Whether the mailbox keyed ``owner`` finished a full read: its sync point holds a history id and no full read
+        is under way (``GmailMailboxSync``). A failed read raises: nothing is removed on a guess."""
+        state = await self.gmail_delta_sync_point.read_sync_point(
+            generate_record_sync_point_key(RecordType.MAIL.value, "user", owner)) or {}
+        return bool(state.get("historyId")) and not state.get("fullSyncHistoryId") and not state.get("fullSyncReconcile")
+
+    async def _grant_mailbox_to_nobody(self, external_group_id: str) -> None:
+        email = self._owner_email_from_group(external_group_id) or external_group_id.removeprefix("mailbox:")
+        await self.data_entities_processor.on_new_record_groups([(
+            RecordGroup(
+                name=email,
+                org_id=self.data_entities_processor.org_id,
+                external_group_id=external_group_id,
+                description=f"Mailbox for {email}",
+                connector_name=self.connector_name,
+                connector_id=self.connector_id,
+                group_type=RecordGroupType.MAILBOX,
+                permission_model=PermissionModel.RECORD_GROUP_LEVEL,
+                inherit_permissions=False,
+            ),
+            [],
+        )])
 
     async def test_connection_and_access(self) -> bool:
         """Reads the admin's directory entry and mailbox. Raises ConnectorInitError with what to fix when Google

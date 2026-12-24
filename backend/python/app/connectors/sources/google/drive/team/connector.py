@@ -1182,7 +1182,7 @@ class GoogleDriveTeamConnector(GoogleDriveWorkspacePermissionsMixin, BaseConnect
             self._listed_ids = {u.email.lower(): u.source_user_id for u in all_users if u.email and u.source_user_id}
             self._listed_domains = {_email_domain(e) for e in self._listed_ids} | {
                 d for domains in alias_domains.values() for d in domains}
-            # Before the permission ids, whose read can stop the run: an account the listing shows unable to sign in
+            # Before the permission ids: an account the listing shows unable to sign in
             # loses its access on this run either way.
             if listing_complete:
                 await self._apply_user_status(all_users)
@@ -1206,16 +1206,16 @@ class GoogleDriveTeamConnector(GoogleDriveWorkspacePermissionsMixin, BaseConnect
         user's ID as visible in Permission resources"
         (https://developers.google.com/workspace/drive/api/reference/rest/v3/User).
 
-        Raises when a holder's id could not be read just now: its shares would be refused while this run's items and
-        their sync points move past them, so the run stops before any item is synced and the next one reads it again."""
+        A holder whose id could not be read just now keeps its shares refused (fail closed) and the run goes on for
+        everyone else; the id is read again next run. Its shares this run passed are written when those items are read
+        again or by a full sync."""
         accounts = self.source_accounts
         if listing_complete:
             # The listing is done: an address it handed to a new account is judged now, not at the first grant write,
             # so that account is among the holders below and its first shares are already written under its id.
             await accounts.settle()
         if await self._copies_no_source_access():
-            # No grant is read or written in this mode, so no permission id is needed and an unread one must not stop
-            # the run.
+            # No grant is read or written in this mode, so no permission id is needed.
             return
         await accounts.ensure_loaded([u.email for u in users if u.email])
         ids: list[tuple[str, str, str]] = []
@@ -1243,8 +1243,8 @@ class GoogleDriveTeamConnector(GoogleDriveWorkspacePermissionsMixin, BaseConnect
                 unread.append(user.source_user_id)
         await accounts.note_other_ids(ids)
         if unread:
-            raise RuntimeError(f"The Drive permission id of {len(unread)} account(s) at a re-used address could not be "
-                               f"read; their shares are not written this run: {', '.join(sorted(unread))}")
+            self.logger.warning("The Drive permission id of %d account(s) at a re-used address could not be read; their "
+                                "shares are not written this run: %s", len(unread), ", ".join(sorted(unread)))
 
     def _is_unlisted(self, email: str) -> bool:
         """Outside the Workspace: not listed, and not in a domain of anyone listed. False until a complete listing was

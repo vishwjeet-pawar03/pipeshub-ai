@@ -171,7 +171,8 @@ class DropboxPermissionsMixin:
         """Members outside the team go through the account check before the grants naming them are written, so their
         address passing to another Dropbox account takes the earlier account's grants away. Raises when the stored
         users could not be read: the item keeps the grants it has."""
-        outside = outside_members(memberships)
+        team = getattr(self, "_team_account_ids", set())
+        outside = [(email, account_id) for email, account_id in outside_members(memberships) if account_id not in team]
         if not outside or await self._copies_no_source_access():
             return
         if not await self.source_accounts.before_grants(outside):

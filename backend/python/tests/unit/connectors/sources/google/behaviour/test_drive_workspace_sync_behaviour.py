@@ -216,24 +216,28 @@ async def test_an_address_the_listing_hands_to_a_new_account_gets_its_shares_on_
     assert [p.external_id for p in ws.records.permissions["mine"] if p.email == ALICE] == [alice.permission_id]
 
 
-async def test_a_permission_id_drive_did_not_answer_for_stops_the_run_until_it_is_read(ws: Workspace) -> None:
-    """Without the new holder's permissionId its shares are refused; were the run to go on, its items' sync points would
-    move past them. So it stops before any item is synced, and the next run, once Drive answers, writes them."""
+async def test_a_permission_id_drive_did_not_answer_for_refuses_that_accounts_shares_and_the_run_goes_on(
+    ws: Workspace,
+) -> None:
+    """Without the new holder's permissionId its shares are refused (fail closed), but one account Drive did not answer
+    for does not stop everyone else's sync. The id is read again next run."""
     alice = ws.world.users[ALICE]
     ws.records.reuse_address(CONNECTOR_ID, ALICE, alice.user_id)
     ws.world.add_item("mine", "mine.txt", parent="root-bob", owner=BOB,
                       perms=[{**reader(ALICE), "id": alice.permission_id}])
+    ws.world.add_item("b1", "bob.txt", parent="root-bob", owner=BOB)
     ws.http.fail("GET", r".*/drive/v3/about", 500, "backendError",
                  when=lambda req: ws.world.email_of(req.identity) == ALICE)
 
-    with pytest.raises(RuntimeError, match="permission id"):
-        await ws.sync()
-    assert "mine" not in ws.records.permissions
-
-    ws.http.clear_faults()
     await ws.sync()
 
-    assert [p.external_id for p in ws.records.permissions["mine"] if p.email == ALICE] == [alice.permission_id]
+    assert "bob.txt" in ws.names()
+    accounts = ws.records.source_accounts(CONNECTOR_ID)
+    await accounts.ensure_loaded([ALICE])
+    # The processor's write-time check refuses Alice's share: her permissionId is not noted for the address.
+    [share] = [p for p in ws.records.permissions["mine"] if p.email == ALICE]
+    assert not accounts.holds(ALICE, share.external_id)
+    assert any(p.email == BOB for p in ws.records.permissions["mine"])     # the item itself is written
 
 
 async def test_an_unlicensed_run_reads_no_permission_id_and_an_unread_one_does_not_stop_it(ws: Workspace) -> None:
@@ -254,8 +258,8 @@ async def test_an_unlicensed_run_reads_no_permission_id_and_an_unread_one_does_n
 async def test_an_account_suspended_in_the_listing_loses_its_shares_though_a_permission_id_could_not_be_read(
     ws: Workspace,
 ) -> None:
-    """The run stops on an unread permissionId, but what the complete listing proves is applied first: Bob, suspended
-    in it, keeps no share until a later run."""
+    """With a permissionId unread, what the complete listing proves is still applied: Bob, suspended in it, keeps no
+    share."""
     alice = ws.world.users[ALICE]
     ws.world.add_item("b1", "shared.txt", parent="root-alice", owner=ALICE, perms=[reader(BOB)])
     await ws.sync()
@@ -266,8 +270,7 @@ async def test_an_account_suspended_in_the_listing_loses_its_shares_though_a_per
     ws.http.fail("GET", r".*/drive/v3/about", 500, "backendError",
                  when=lambda req: ws.world.email_of(req.identity) == ALICE)
 
-    with pytest.raises(RuntimeError, match="permission id"):
-        await ws.sync()
+    await ws.sync()
     assert BOB not in {p.email for p in ws.records.permissions["b1"]}
 
 
