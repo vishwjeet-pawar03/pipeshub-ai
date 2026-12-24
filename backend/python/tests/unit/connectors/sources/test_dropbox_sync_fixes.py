@@ -44,7 +44,11 @@ from app.connectors.sources.dropbox_individual.connector import (
     DropboxIndividualConnector,
 )
 from app.connectors.sources.microsoft.common.msgraph_client import RecordUpdate
-from app.ee.permission_sync.dropbox_team import MemberListingNeeded, _reset_time, folder_grants
+from app.ee.permission_sync.dropbox_team import (
+    MemberListingNeeded,
+    _reset_time,
+    folder_grants,
+)
 from app.models.entities import AppUser
 from app.sources.client.dropbox.dropbox_ import DropboxResponse
 from tests.support.in_memory_config import InMemoryConfigService
