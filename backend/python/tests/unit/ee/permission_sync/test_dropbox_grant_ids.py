@@ -143,23 +143,42 @@ async def test_a_team_member_a_share_names_by_account_id_alone_is_that_member_no
 
 
 @pytest.mark.asyncio
-async def test_without_a_member_listing_in_this_process_a_stored_members_address_is_left_to_the_listing() -> None:
-    """A process that has not listed the team (a reindex worker) sees a share naming a member by account_id alone. The
-    stored members hold the address, so it is not taken for another account: nothing is removed and the address does
-    not read as re-used."""
+@pytest.mark.parametrize("account_id", ["dbid:ana", "dbid:stranger"])
+async def test_without_a_member_listing_a_share_at_a_stored_members_address_writes_nothing(account_id: str) -> None:
+    """A process that has not listed the team (a reindex worker, or a sync whose member list was cut) sees a share
+    naming an account by account_id alone at a stored member's address. It may be the member, or another account that
+    took the address over after the member left: nothing tells them apart, so the item keeps the grants it has and
+    nothing is judged on a guess, either way."""
     processor = _processor()
     processor.get_all_app_users = AsyncMock(return_value=[SimpleNamespace(email="Ana@x.com", source_user_id="dbmid:ana")])
     accounts = SourceAccounts(processor, CONNECTOR, InMemoryConfigService(), logging.getLogger("t"))
     assert await accounts.before_link([SimpleNamespace(email="ana@x.com", source_user_id="dbmid:ana")])
     mixin = _Mixin(accounts, processor)
 
-    await mixin._check_outside_members([_membership("ana@x.com", "dbid:ana", None)], "f1")
-    await mixin._check_outside_members([_membership("ana@x.com", "dbid:ana", None)], "f2")
+    for item in ("f1", "f2"):
+        with pytest.raises(RuntimeError):
+            await mixin._check_outside_members([_membership("ana@x.com", account_id, None)], item)
 
     processor.remove_user_access_to_connector.assert_not_awaited()
     processor.get_all_app_users.assert_awaited_once()          # read once per process
+    await mixin._check_outside_members([_membership("guest@y.com", "dbid:guest", None)], "f3")   # others still go on
+
+
+@pytest.mark.asyncio
+async def test_after_a_complete_listing_another_account_at_a_departed_members_address_is_judged() -> None:
+    """The member at ana@x.com left and the address now belongs to an unrelated account. The listing no longer names
+    the address, so the share naming the new account is judged: the earlier member's grants go."""
+    processor = _processor()
+    accounts = SourceAccounts(processor, CONNECTOR, InMemoryConfigService(), logging.getLogger("t"))
+    assert await accounts.before_link([SimpleNamespace(email="ana@x.com", source_user_id="dbmid:m")])
+    mixin = _Mixin(accounts, processor)
+    mixin._member_accounts, mixin._member_accounts_complete = {"dbid:bea": "bea@x.com"}, True
+
+    await mixin._check_outside_members([_membership("ana@x.com", "dbid:stranger", None)], "f1")
+
+    processor.remove_user_access_to_connector.assert_awaited_once()
     await accounts.ensure_loaded()
-    assert accounts.holder_ids("ana@x.com") == set()           # not re-used
+    assert accounts.holds("ana@x.com", "dbid:stranger") and not accounts.holds("ana@x.com", "dbmid:m")
 
 
 @pytest.mark.asyncio

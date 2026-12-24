@@ -169,8 +169,9 @@ class DropboxPermissionsMixin:
 
     async def _not_team_members(self, pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
         """The pairs that are not a team member named by account_id alone. After a complete member listing in this
-        process, a pair is a member when its account_id is that member's at that address. Without one, an address the
-        stored members hold is left to the member listing to judge, so a member is never taken for another account."""
+        process, a pair is a member when its account_id is that member's at that address. Without one, a pair at an
+        address the stored members hold cannot be told apart (the member, or another account that took the address
+        over): it raises, so the item keeps the grants it has and writes none until a listing can tell."""
         if not pairs:
             return pairs
         if getattr(self, "_member_accounts_complete", False):
@@ -181,7 +182,9 @@ class DropboxPermissionsMixin:
             stored = await self.data_entities_processor.get_all_app_users(self.connector_id, raise_on_error=True)
             emails = {u.email.lower() for u in stored if u.email and (u.source_user_id or "").startswith("dbmid:")}
             self._stored_member_emails = emails
-        return [(email, account_id) for email, account_id in pairs if email.lower() not in emails]
+        if any(email.lower() in emails for email, _ in pairs):
+            raise RuntimeError("A share names an account at a member's address and no complete member listing ran yet")
+        return pairs
 
     async def _check_outside_members(self, memberships: Iterable, what: str) -> None:
         """Members outside the team go through the account check before the grants naming them are written, so their

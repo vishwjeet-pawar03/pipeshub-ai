@@ -1857,7 +1857,13 @@ class GoogleGmailTeamConnector(GmailWorkspacePermissionsMixin, BaseConnector):
             if external_id.startswith("mailbox:") and (owner := self._owner_email_from_group(external_id)):
                 by_address.setdefault(owner.lower(), set()).add(external_id)
         # The mailboxes this run reads (as _process_users_in_batches): a holder's mail moves only if it is read.
-        readers = {u.email.lower() for u in await self.data_entities_processor.get_all_active_users() if u.email}
+        try:
+            readers = {u.email.lower() for u in await self.data_entities_processor.get_all_active_users() if u.email}
+        except Exception as e:
+            # Not known whose mailbox is read: nothing is settled this run, and the departed mailboxes still go.
+            log_skipped_part(self.logger, e, f"Could not read who uses PipesHub; earlier mailboxes wait: {e}")
+            self._sync_health.record("", e, "earlier mailbox")
+            return
         read_now = {u.email.lower() for u in users if u.email and u.email.lower() in readers and u.is_active is not False}
         for address, holder_group in sorted(current.items()):
             try:
