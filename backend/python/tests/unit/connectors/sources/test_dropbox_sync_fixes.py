@@ -44,7 +44,7 @@ from app.connectors.sources.dropbox_individual.connector import (
     DropboxIndividualConnector,
 )
 from app.connectors.sources.microsoft.common.msgraph_client import RecordUpdate
-from app.ee.permission_sync.dropbox_team import _reset_time, folder_grants
+from app.ee.permission_sync.dropbox_team import MemberListingNeeded, _reset_time, folder_grants
 from app.models.entities import AppUser
 from app.sources.client.dropbox.dropbox_ import DropboxResponse
 from tests.support.in_memory_config import InMemoryConfigService
@@ -1712,3 +1712,18 @@ class TestMemberListingSecondaryEmails:
         )
 
         assert listing.presence("creator@corp.com") is Presence.PRESENT
+
+
+@pytest.mark.asyncio
+async def test_a_team_folder_waiting_for_a_member_listing_is_reported_not_logged_as_a_bug(team) -> None:
+    """A new team folder whose share cannot be judged without a member listing is not created this run, and the run
+    says so (a skipped part), instead of logging an unexpected error."""
+    team._extract_folder_info_from_event = MagicMock(return_value=("tf-1", "Plans"))
+    team._create_and_sync_single_record_group = AsyncMock(side_effect=MemberListingNeeded("no listing"))
+    team._health = MagicMock()
+    admin = SimpleNamespace(source_role="team_admin")
+
+    await team._handle_record_group_created_event(object(), [admin])
+
+    team._health.skipped.assert_called_once()
+    assert team._health.skipped.call_args.args[0] == "team folder tf-1"

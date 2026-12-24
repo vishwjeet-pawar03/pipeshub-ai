@@ -69,6 +69,11 @@ class GroupAccessRemovalError(Exception):
         self.group_deleted = group_deleted
 
 
+class MemberListingNeeded(RuntimeError):
+    """A share names an account at a member's address and no complete member listing ran in this process: the item
+    keeps the grants it has until one can tell the member from another account."""
+
+
 def _reset_time(error: object) -> datetime | None:
     """The timestamp of a GetTeamEventsContinueError.reset, as the SDK prints it, or None."""
     match = re.search(r"'reset', datetime\.datetime\(([\d, ]+)\)", str(error or ""))
@@ -183,7 +188,7 @@ class DropboxPermissionsMixin:
             emails = {u.email.lower() for u in stored if u.email and (u.source_user_id or "").startswith("dbmid:")}
             self._stored_member_emails = emails
         if any(email.lower() in emails for email, _ in pairs):
-            raise RuntimeError("A share names an account at a member's address and no complete member listing ran yet")
+            raise MemberListingNeeded("A share names an account at a member's address and no complete member listing ran yet")
         return pairs
 
     async def _check_outside_members(self, memberships: Iterable, what: str) -> None:

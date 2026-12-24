@@ -117,6 +117,7 @@ from app.connectors.sources.microsoft.common.msgraph_client import RecordUpdate
 from app.ee.permission_sync.dropbox_access import DropboxGrants
 from app.ee.permission_sync.dropbox_team import (
     DropboxPermissionsMixin,
+    MemberListingNeeded,
     _next_cursor,
     member_grant_id,
 )
@@ -2073,6 +2074,8 @@ class DropboxConnector(DropboxPermissionsMixin, BaseConnector):
             await self.data_entities_processor.on_new_record_groups([(record_group, permissions_list)])
             self.logger.debug(f"Successfully synced record group '{folder_name}' ({folder_id})")
 
+        except MemberListingNeeded:
+            raise
         except Exception as e:
             log_unexpected(self.logger, f"Error creating record group for folder '{folder_name}' ({folder_id}): {type(e).__name__}", e)
             raise
@@ -2231,6 +2234,10 @@ class DropboxConnector(DropboxPermissionsMixin, BaseConnector):
         try:
             await self._create_and_sync_single_record_group(folder_id, folder_name, team_admin_user)
             self.logger.debug(f"Successfully processed team_folder_create event for '{folder_name}'")
+        except MemberListingNeeded as e:
+            # Not created this run: it is read once a complete member listing ran (the run is marked incomplete).
+            self.logger.warning("Team folder %s waits for a complete member listing", folder_id)
+            self._health.skipped(f"team folder {folder_id}", error_kind(e))
         except Exception as e:
             log_unexpected(self.logger, f"Error processing team_folder_create event for folder '{folder_name}' ({folder_id}): {type(e).__name__}", e)
 
