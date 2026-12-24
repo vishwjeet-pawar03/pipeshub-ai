@@ -167,12 +167,27 @@ class DropboxPermissionsMixin:
         part of the run that failed."""
         return await self.data_entities_processor.skips_permission_writes(self.connector_id)
 
+    async def _not_team_members(self, pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        """The pairs that are not a team member named by account_id alone. After a complete member listing in this
+        process, a pair is a member when its account_id is that member's at that address. Without one, an address the
+        stored members hold is left to the member listing to judge, so a member is never taken for another account."""
+        if not pairs:
+            return pairs
+        if getattr(self, "_member_accounts_complete", False):
+            members = self._member_accounts
+            return [(email, account_id) for email, account_id in pairs if members.get(account_id) != email.lower()]
+        emails = getattr(self, "_stored_member_emails", None)
+        if emails is None:
+            stored = await self.data_entities_processor.get_all_app_users(self.connector_id, raise_on_error=True)
+            emails = {u.email.lower() for u in stored if u.email and (u.source_user_id or "").startswith("dbmid:")}
+            self._stored_member_emails = emails
+        return [(email, account_id) for email, account_id in pairs if email.lower() not in emails]
+
     async def _check_outside_members(self, memberships: Iterable, what: str) -> None:
         """Members outside the team go through the account check before the grants naming them are written, so their
         address passing to another Dropbox account takes the earlier account's grants away. Raises when the stored
         users could not be read: the item keeps the grants it has."""
-        team = getattr(self, "_team_account_ids", set())
-        outside = [(email, account_id) for email, account_id in outside_members(memberships) if account_id not in team]
+        outside = await self._not_team_members(outside_members(memberships))
         if not outside or await self._copies_no_source_access():
             return
         if not await self.source_accounts.before_grants(outside):

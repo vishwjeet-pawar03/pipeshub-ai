@@ -18,6 +18,7 @@ from app.connectors.core.base.connector.source_user_listing import (
     Presence,
     SourceUserListing,
 )
+from app.connectors.core.base.data_processor.source_accounts import SourceAccounts
 from app.connectors.core.registry.filters import FilterCollection
 from app.connectors.core.sync import sync_runner
 from app.connectors.core.sync.full_sync_coverage import FullSyncSeen
@@ -43,9 +44,10 @@ from app.connectors.sources.dropbox_individual.connector import (
     DropboxIndividualConnector,
 )
 from app.connectors.sources.microsoft.common.msgraph_client import RecordUpdate
-from app.ee.permission_sync.dropbox_team import _reset_time
+from app.ee.permission_sync.dropbox_team import _reset_time, folder_grants
 from app.models.entities import AppUser
 from app.sources.client.dropbox.dropbox_ import DropboxResponse
+from tests.support.in_memory_config import InMemoryConfigService
 from tests.unit.connectors.sources import test_authenticated_identity_hooks as hooks
 
 LOGGER = logging.getLogger("dropbox-sync-fixes")
@@ -95,6 +97,8 @@ def team() -> DropboxConnector:
     p.get_file_record_by_id = AsyncMock(return_value=None)
     p.get_records_in_record_group = AsyncMock(return_value=[])
     p.on_records_deleted_cascade = AsyncMock(return_value={"success": True})
+    conn.source_accounts.settle = AsyncMock()
+    conn.source_accounts.note_other_ids = AsyncMock()
     return conn
 
 
@@ -603,6 +607,43 @@ class TestTeamMembers:
         team.data_entities_processor.on_record_group_deleted.assert_awaited_once_with(
             external_group_id="dbmid:gone", connector_id="dbx-1", trash_live_records=True)
 
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("complete", [True, False])
+    async def test_a_member_that_takes_an_address_over_reads_its_account_id_shares_in_the_same_run(
+        self, team, complete: bool,
+    ) -> None:
+        """Ana's address passes to a new member. The listing that hands it over also notes the new member's account_id,
+        so a share naming it by account_id alone passes in that run, and an earlier account's does not."""
+        processor = MagicMock(get_app_user_links=AsyncMock(return_value=[]),
+                              get_user_by_email=AsyncMock(return_value=MagicMock(id="pipeshub-ana")),
+                              remove_user_access_to_connector=AsyncMock(return_value=1))
+        accounts = SourceAccounts(processor, "dbx-1", InMemoryConfigService(), logging.getLogger("t"))
+        assert await accounts.before_link([SimpleNamespace(email="ana@x.com", source_user_id="dbmid:old")])
+        team.source_accounts = accounts
+
+        async def link(users: list) -> None:
+            assert await accounts.before_link(users)
+        team.data_entities_processor.on_new_app_users = AsyncMock(side_effect=link)
+        team.data_entities_processor.get_all_app_users = AsyncMock(return_value=[])
+        team.data_entities_processor.withdraw_reported_unusable = AsyncMock()
+        profile = SimpleNamespace(team_member_id="dbmid:ana", account_id="dbid:ana", email="ana@x.com",
+                                  name=SimpleNamespace(display_name="Ana"),
+                                  status=SimpleNamespace(_tag="active", is_active=lambda: True))
+        team.data_source.team_members_list = AsyncMock(return_value=ok(SimpleNamespace(
+            members=[SimpleNamespace(profile=profile, role=SimpleNamespace(_tag="member_only"))],
+            has_more=not complete, cursor="c")))
+        team.data_source.team_members_list_continue = AsyncMock(return_value=fail("503"))
+
+        await team._sync_members()
+
+        await accounts.ensure_loaded()
+        assert accounts.holder_ids("ana@x.com") == {"dbmid:ana"}
+        [grant] = folder_grants([SimpleNamespace(
+            user=SimpleNamespace(email="ana@x.com", account_id="dbid:ana", team_member_id=None),
+            access_type=SimpleNamespace(_tag="viewer"), is_inherited=False)], [], [])
+        assert accounts.holds(grant.email, grant.external_id)
+        assert not accounts.holds("ana@x.com", "dbid:old")
 
     @pytest.mark.asyncio
     async def test_a_partial_list_still_withdraws_members_it_reports_suspended_or_invited(self, team) -> None:

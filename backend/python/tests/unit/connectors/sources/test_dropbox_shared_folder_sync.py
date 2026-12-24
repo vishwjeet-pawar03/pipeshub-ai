@@ -49,6 +49,7 @@ def connector() -> DropboxConnector:
     processor.get_records_in_record_group = AsyncMock(return_value=[MagicMock()])
     processor.get_records_by_file_path = AsyncMock(return_value=[])
     processor.get_file_record_by_id = AsyncMock(return_value=None)
+    processor.get_all_app_users = AsyncMock(return_value=[])
     return conn
 
 

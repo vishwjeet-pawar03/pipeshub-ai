@@ -1856,30 +1856,47 @@ class GoogleGmailTeamConnector(GmailWorkspacePermissionsMixin, BaseConnector):
             external_id = group.get("externalGroupId") or ""
             if external_id.startswith("mailbox:") and (owner := self._owner_email_from_group(external_id)):
                 by_address.setdefault(owner.lower(), set()).add(external_id)
+        # The mailboxes this run reads (as _process_users_in_batches): a holder's mail moves only if it is read.
+        readers = {u.email.lower() for u in await self.data_entities_processor.get_all_active_users() if u.email}
+        read_now = {u.email.lower() for u in users if u.email and u.email.lower() in readers and u.is_active is not False}
         for address, holder_group in sorted(current.items()):
-            for group_id in sorted(by_address.get(address, set())):
-                if group_id.lower() == holder_group.lower():
-                    continue
-                if (group_id.lower() == f"mailbox:{address}"
-                        and not await self._mailbox_read_in_full(holder_group.removeprefix("mailbox:"))):
-                    # The address's own group held the present holder's mail too when the address changed hands before
-                    # mailboxes were keyed by account. It grants nobody now, and goes once the holder's mailbox was read
-                    # in full under its own key: that read moves the holder's messages (their records kept) first.
-                    await self._grant_mailbox_to_nobody(group_id)
-                    continue
-                if await self.data_entities_processor.on_record_group_deleted(group_id, self.connector_id):
-                    self.logger.debug("Removed the mailbox of an earlier account of a re-used address")
-                else:
-                    self.logger.warning(
-                        "Could not remove the mailbox of an earlier account of a re-used address; retrying next run"
-                    )
+            try:
+                await self._remove_earlier_mailboxes_of(
+                    address, holder_group, by_address, holder_read_now=address in read_now)
+            except Exception as e:
+                # One address failing leaves the others, and the departed mailboxes after them, to go on.
+                log_skipped_part(self.logger, e, f"Could not settle the earlier mailboxes of a re-used address: {e}")
+                self._sync_health.record(address, e, "earlier mailbox")
+
+    async def _remove_earlier_mailboxes_of(
+        self, address: str, holder_group: str, by_address: dict[str, set[str]], *, holder_read_now: bool,
+    ) -> None:
+        for group_id in sorted(by_address.get(address, set())):
+            if group_id.lower() == holder_group.lower():
+                continue
+            if (group_id.lower() == f"mailbox:{address}" and holder_read_now
+                    and not await self._mailbox_read_in_full(holder_group.removeprefix("mailbox:"))):
+                # The address's own group held the present holder's mail too when the address changed hands before
+                # mailboxes were keyed by account. It grants nobody now, and goes once the holder's mailbox was read in
+                # full under its own key: that read moves the holder's messages (their records kept) first. A holder
+                # whose mailbox is not read (no PipesHub user, or suspended) has none moved: it goes now.
+                await self._grant_mailbox_to_nobody(group_id)
+                continue
+            if await self.data_entities_processor.on_record_group_deleted(group_id, self.connector_id):
+                self.logger.debug("Removed the mailbox of an earlier account of a re-used address")
+            else:
+                self.logger.warning(
+                    "Could not remove the mailbox of an earlier account of a re-used address; retrying next run"
+                )
 
     async def _mailbox_read_in_full(self, owner: str) -> bool:
-        """Whether the mailbox keyed ``owner`` finished a full read: its sync point holds a history id and no full read
-        is under way (``GmailMailboxSync``). A failed read raises: nothing is removed on a guess."""
+        """Whether the mailbox keyed ``owner`` finished a full read with every thread read: its sync point holds a
+        history id, no full read is under way and no thread waits to be read again (``GmailMailboxSync``). A failed
+        read raises: nothing is removed on a guess."""
         state = await self.gmail_delta_sync_point.read_sync_point(
             generate_record_sync_point_key(RecordType.MAIL.value, "user", owner)) or {}
-        return bool(state.get("historyId")) and not state.get("fullSyncHistoryId") and not state.get("fullSyncReconcile")
+        return bool(state.get("historyId")) and not any(
+            state.get(k) for k in ("fullSyncHistoryId", "fullSyncReconcile", "retryThreads", "retryMessages"))
 
     async def _grant_mailbox_to_nobody(self, external_group_id: str) -> None:
         email = self._owner_email_from_group(external_group_id) or external_group_id.removeprefix("mailbox:")

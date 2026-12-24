@@ -75,6 +75,8 @@ def _connector(cls: type, **attrs: object) -> MagicMock:
     conn.run_state = SyncRunState()
     if cls is ZoomConnector:
         conn._signed_in = AsyncMock(side_effect=_send)
+    # An instance attribute, so not on the spec: a member listing judges and notes accounts through it.
+    conn.source_accounts = MagicMock(settle=AsyncMock(), note_other_ids=AsyncMock())
     for name, value in attrs.items():
         setattr(conn, name, value)
     return conn

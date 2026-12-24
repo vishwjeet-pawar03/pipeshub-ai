@@ -1243,8 +1243,11 @@ class GoogleDriveTeamConnector(GoogleDriveWorkspacePermissionsMixin, BaseConnect
                 unread.append(user.source_user_id)
         await accounts.note_other_ids(ids)
         if unread:
-            self.logger.warning("The Drive permission id of %d account(s) at a re-used address could not be read; their "
-                                "shares are not written this run: %s", len(unread), ", ".join(sorted(unread)))
+            # Counted as a skipped part, so the run does not read as a success: those shares come back when their items
+            # are read again, or by a full sync.
+            log_skipped_part(self.logger, RuntimeError("permission id not read"),
+                             "The Drive permission id of %d account(s) at a re-used address could not be read; their "
+                             "shares are not written this run: %s", len(unread), ", ".join(sorted(unread)))
 
     def _is_unlisted(self, email: str) -> bool:
         """Outside the Workspace: not listed, and not in a domain of anyone listed. False until a complete listing was

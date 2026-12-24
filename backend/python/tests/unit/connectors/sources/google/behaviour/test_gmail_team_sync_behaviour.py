@@ -339,8 +339,45 @@ async def test_the_holders_own_mail_in_the_address_group_moves_before_that_group
     assert ws.records.records["holder-mail"].external_record_group_id == f"{ALICE}:INBOX"
     new_id = ws.directory.users[ALICE].user_id
     ws.records.reuse_address(CONNECTOR_ID, ALICE, new_id)                 # same Gmail mailbox: it is the holder's
-    ws.records.record_group_permissions[f"mailbox:{ALICE}"] = []
+    _deleting_records_with_their_mailbox(ws)
 
+    await ws.sync()
+    assert f"mailbox:{ALICE}" not in ws.records.deleted_groups
+    assert ws.records.record_group_permissions[f"mailbox:{ALICE}"] == []  # its stored grant taken off at once
+    assert ws.records.records["holder-mail"].external_record_group_id == f"{ALICE}#{new_id}:INBOX"
+    await ws.sync()
+
+    assert ws.records.deleted_groups == [f"mailbox:{ALICE}"]
+    assert ws.records.records["holder-mail"].external_record_group_id == f"{ALICE}#{new_id}:INBOX"
+
+
+def _deleting_records_with_their_mailbox(ws: Harness) -> None:
+    """As the processor: removing a mailbox removes the records still in its labels."""
+    real_delete = ws.records.on_record_group_deleted
+
+    async def delete(external_group_id: str, connector_id: str, **kw: object) -> bool:
+        owner = external_group_id.removeprefix("mailbox:")
+        for key in [k for k, r in ws.records.records.items()
+                    if (getattr(r, "external_record_group_id", "") or "").rpartition(":")[0] == owner]:
+            del ws.records.records[key]
+        return await real_delete(external_group_id, connector_id, **kw)
+
+    ws.records.on_record_group_deleted = delete
+
+
+async def test_a_holder_thread_that_failed_keeps_the_address_group_until_it_is_read(ws: Harness) -> None:
+    """The holder's first read under its own key could not read a thread: the read is not complete, so the address's
+    group (still holding that thread's message) stays until a run reads it."""
+    ws.gmail.deliver(ALICE, "holder-mail", sender=OUTSIDER)
+    await ws.sync()
+    new_id = ws.directory.users[ALICE].user_id
+    ws.records.reuse_address(CONNECTOR_ID, ALICE, new_id)
+    _deleting_records_with_their_mailbox(ws)
+    ws.http.fail("GET", "/gmail/v1/users/alice@example.com/threads/[^/]+", 500, "backendError")
+
+    with pytest.raises(GmailSyncIncomplete):
+        await ws.sync()
+    ws.http.clear_faults()
     await ws.sync()
     assert f"mailbox:{ALICE}" not in ws.records.deleted_groups
     assert ws.records.records["holder-mail"].external_record_group_id == f"{ALICE}#{new_id}:INBOX"
@@ -348,6 +385,19 @@ async def test_the_holders_own_mail_in_the_address_group_moves_before_that_group
 
     assert ws.records.deleted_groups == [f"mailbox:{ALICE}"]
     assert ws.records.records["holder-mail"].external_record_group_id == f"{ALICE}#{new_id}:INBOX"
+
+
+async def test_a_holder_whose_mailbox_is_not_read_has_the_address_group_removed_at_once(ws: Harness) -> None:
+    """The new holder has no PipesHub account, so its mailbox is not read and nothing would move: the address's group,
+    with the earlier account's mail, goes on the first run instead of being kept with no end."""
+    ws.gmail.deliver(ALICE, "old-mail", sender=OUTSIDER)
+    await ws.sync()
+    ws.records.reuse_address(CONNECTOR_ID, ALICE, ws.directory.users[ALICE].user_id)
+    ws.records.active_users = [u for u in ws.records.active_users if u.email != ALICE]
+
+    await ws.sync()
+
+    assert ws.records.deleted_groups == [f"mailbox:{ALICE}"]
 
 
 @pytest.mark.parametrize("delegated_admin", [False, True])

@@ -56,6 +56,7 @@ def _processor() -> MagicMock:
         get_user_by_email=AsyncMock(return_value=MagicMock(id="pipeshub-guest")),
         remove_user_access_to_connector=AsyncMock(return_value=1),
         skips_permission_writes=AsyncMock(return_value=False),
+        get_all_app_users=AsyncMock(return_value=[]),
     )
 
 
@@ -129,7 +130,7 @@ async def test_a_team_member_a_share_names_by_account_id_alone_is_that_member_no
     accounts.processor = processor
     await accounts.note_other_ids([("ana@x.com", "dbmid:ana", "dbid:ana")])
     mixin = _Mixin(accounts, processor)
-    mixin._team_account_ids = {"dbid:ana"}
+    mixin._member_accounts, mixin._member_accounts_complete = {"dbid:ana": "ana@x.com"}, True
 
     await mixin._check_outside_members([_membership("ana@x.com", "dbid:ana", None)], "f1")
 
@@ -139,3 +140,40 @@ async def test_a_team_member_a_share_names_by_account_id_alone_is_that_member_no
     assert accounts.holds(grant.email, grant.external_id)
     assert accounts.holder_ids("ana@x.com") == {"dbmid:ana"}
     assert not accounts.holds("ana@x.com", "dbid:someone-else")
+
+
+@pytest.mark.asyncio
+async def test_without_a_member_listing_in_this_process_a_stored_members_address_is_left_to_the_listing() -> None:
+    """A process that has not listed the team (a reindex worker) sees a share naming a member by account_id alone. The
+    stored members hold the address, so it is not taken for another account: nothing is removed and the address does
+    not read as re-used."""
+    processor = _processor()
+    processor.get_all_app_users = AsyncMock(return_value=[SimpleNamespace(email="Ana@x.com", source_user_id="dbmid:ana")])
+    accounts = SourceAccounts(processor, CONNECTOR, InMemoryConfigService(), logging.getLogger("t"))
+    assert await accounts.before_link([SimpleNamespace(email="ana@x.com", source_user_id="dbmid:ana")])
+    mixin = _Mixin(accounts, processor)
+
+    await mixin._check_outside_members([_membership("ana@x.com", "dbid:ana", None)], "f1")
+    await mixin._check_outside_members([_membership("ana@x.com", "dbid:ana", None)], "f2")
+
+    processor.remove_user_access_to_connector.assert_not_awaited()
+    processor.get_all_app_users.assert_awaited_once()          # read once per process
+    await accounts.ensure_loaded()
+    assert accounts.holder_ids("ana@x.com") == set()           # not re-used
+
+
+@pytest.mark.asyncio
+async def test_after_a_listing_another_address_with_a_members_account_id_is_still_checked() -> None:
+    """The listing gave dbid:ana for ana@x.com. A share pairing dbid:ana with another address is not that member there,
+    so it goes through the account check like any outside account."""
+    processor = _processor()
+    accounts = SourceAccounts(processor, CONNECTOR, InMemoryConfigService(), logging.getLogger("t"))
+    mixin = _Mixin(accounts, processor)
+    mixin._member_accounts, mixin._member_accounts_complete = {"dbid:ana": "ana@x.com"}, True
+
+    await mixin._check_outside_members([_membership("bea@x.com", "dbid:out", None)], "f1")
+    await mixin._check_outside_members([_membership("bea@x.com", "dbid:ana", None)], "f2")
+
+    processor.remove_user_access_to_connector.assert_awaited_once()
+    await accounts.ensure_loaded()
+    assert accounts.holds("bea@x.com", "dbid:ana") and not accounts.holds("bea@x.com", "dbid:out")
